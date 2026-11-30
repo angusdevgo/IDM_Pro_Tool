@@ -3479,13 +3479,20 @@ namespace IDM_Toolkit_Wpf
     public static class NativeBinaryPatcher
     {
                 // ===== 支持范围 =====
-        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3)";
+        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3)";
 
         // ===== AOB 特征码表 =====
         // 经 IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) /
         //        build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) /
-        //        build 18 (6.43.18.3)
-        // 七个版本交叉验证：15 个必需位点 + 1 个可选位点在「原始态 / 已补丁态」下均唯一命中。
+        //        build 18 (6.43.18.3) / build 19 (6.43.19.3)
+        // 八个版本交叉验证：15 个必需位点 + 1 个可选位点在「原始态 / 已补丁态」下均唯一命中。
+        //
+        // build 19 相对 build 18：.text +20,992 B（ImageEnd 0x634800 -> 0x669A00），
+        // 文件体积 6,517,104 -> 6,734,704。15 个位点仍精确命中；仅位点 11
+        // （过期强退逻辑）失配 —— 其后续的 `call rel32` 与 `lea [ebp+disp32]` 位移量变化，
+        // 原 62 B 签名被这两个版本相关字段截断。
+        // 修复：把位点 11 的签名重建为跨八版本共同稳定区的最长窗口（29 B，
+        // patchOffset 由 24 改为 22），刻意避开 call rel32 与 lea disp32。
         //
         // build 18 相对 build 16：.text +24,576 B / .rdata +1,536 B / .reloc +512 B，
         // .data 与 .rsrc 原始大小不变；全部节区 VA 后移 0x6000（.text 仍从 0x1000 起始），
@@ -3502,6 +3509,10 @@ namespace IDM_Toolkit_Wpf
         // 单条签名长度上限 48 字节：足够长以防误命中，足够短以抵御未来版本代码漂移。
         // 实测印证：build 18 的代码重排幅度（-0x9A0 ~ -0x320）大于 build 16，
         // 但 48 B 上限的签名依然 16/16 精确命中，无需重新生成。
+        //
+        // 反面案例（build 19）：位点 11 的旧签名尾部跨越了 `call rel32` 与
+        // `lea [ebp+disp32]`，这两个字段随代码位移而变，导致该位点在新版本上失配。
+        // 教训：签名边界应主动止于「不随位移变化的字节」，而非被动撞上第一个差异点。
         public static readonly AobPoint[] POINTS = new AobPoint[]
         {
             new AobPoint(
@@ -3566,9 +3577,9 @@ namespace IDM_Toolkit_Wpf
 
             new AobPoint(
                 "过期强退逻辑 (0F85->90E9)",
-                "85801B02008D50018D6424008A084084C975F92BC283F8020F85D2010000E8",
-                "85801B02008D50018D6424008A084084C975F92BC283F80290E9D2010000E8",
-                24, "0F85", "90E9"),
+                "1B02008D50018D6424008A084084C975F92BC283F8020F85D2010000E8",
+                "1B02008D50018D6424008A084084C975F92BC283F80290E9D2010000E8",
+                22, "0F85", "90E9"),
 
             new AobPoint(
                 "联网验证标志位",

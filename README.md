@@ -101,8 +101,8 @@ The **v3 architecture** transitions to an **Array of Bytes (AOB) Pattern Signatu
 4. If **any required site** fails to match, the engine aborts with zero disk modifications.
 5. Signatures are derived from **cross-version common invariant regions**, filtering out compiler-generated relocation pointers.
 
-> Current signatures are validated across **seven releases**: **6.43 build 10**, **build 11 (6.43.11.2)**, **build 11 (6.43.11.3)**, **build 12 (6.43.12.3)**, **build 15 (6.43.15.3)**, **build 16 (6.43.16.3)**, and **build 18 (6.43.18.3)**.  
-> The **15 required sites** match uniquely across all seven versions (including Site #16 which cuts off the background auto-update timer).  
+> Current signatures are validated across **eight releases**: **6.43 build 10**, **build 11 (6.43.11.2)**, **build 11 (6.43.11.3)**, **build 12 (6.43.12.3)**, **build 15 (6.43.15.3)**, **build 16 (6.43.16.3)**, **build 18 (6.43.18.3)**, and **build 19 (6.43.19.3)**.  
+> The **15 required sites** match uniquely across all eight versions (including Site #16 which cuts off the background auto-update timer).  
 > The **16th entry (Site #15)** is an optional version-adaptive patch targeting the build 11.3+ registration dialog behavior (see §0.2); it does not exist in build 10 / 11.2 and is skipped automatically.
 
 ### 0.1 Version-Aware Backup Mechanism (Preventing Stale Rollback Points)
@@ -146,6 +146,7 @@ Preflight gating requires that all required sites are satisfied: `requiredOk == 
 | **build 15 (15.3)** | **16 / 16** | `5891512A…` — All Active |
 | **build 16 (16.3)** | **16 / 16** | `8F77A3E8…` — All Active |
 | **build 18 (18.3)** | **16 / 16** | `DED287E0…` — All Active |
+| **build 19 (19.3)** | **16 / 16** | `2C01E7D8…` — All Active |
 
 ### 0.3 Build 15 (6.43.15.3) — Silent Auto-Update Invalidation
 
@@ -217,6 +218,89 @@ Every section VA shifted by exactly `+0x6000` (except `.text`, which still start
 **Runtime confirmation**: cold start of the patched build 18 yields exactly **one** visible window (`#32770`, title `Internet Download Manager 6.43` — no `(Trial)` suffix), no registration dialog, no trial-countdown popup, and IDM self-reports `idmvers = v6.43b18 Full` in `HKCU\Software\DownloadManager`.
 
 > **Methodology takeaway**: the value of a version-adaptive signature table is measured not by how many releases it was *built* from, but by how many releases it *works on without being rebuilt*. Build 18 was absorbed with a zero-byte table change — the first such release in this project's history.
+
+---
+
+### 0.7 Build 19 (6.43.19.3) — The Signature-Boundary Lesson
+
+**Observed failure mode**: After an official silent update to build 19, the **trial-expired termination dialog** ("IDM has been used for 30 days but is still not registered... IDM is exiting") and the **registration dialog** both returned, with `idmvers` reset to `v6.43b19 Trial`.
+
+Note this was *not* a clean zero-drift case like build 18 — the trial had genuinely elapsed, so the forced-exit branch (Site #11) was actually taken.
+
+**Structural delta vs build 18.3**:
+
+| Section | build 18.3 | build 19.3 | Delta |
+| :--- | ---: | ---: | ---: |
+| File size | 6,517,104 | 6,734,704 | +217,600 |
+| ImageEnd | `0x634800` | `0x669A00` | **+20,992** |
+| Stock PE checksum | `0x00643BFE` | `0x00678EE2` | — |
+| Stock SHA-256 | `67D2D6AA...` | `1FDD2B36...` | — |
+
+In-section code drift is **non-uniform and independently signed per site** — Site #1 moved `-0x50` while Site #16 moved `-0x6260`, and Site #2 actually moved *forward* by `+0x4D0`.
+
+**Pre-check result: 15 / 16 exact, 1 miss**
+
+Fifteen sites still matched at Hamming distance 0. Only **Site #11 (expiration termination logic)** failed — zero matches in *both* the original and the patched state.
+
+**Root cause — the signature tail crossed a version-variant field**
+
+The old 62-byte signature was:
+
+```
+85 80 1B 02 00 | 8D 50 01 | 8D 64 24 00 | 8A 08 | 40 | 84 C9 | 75 F9 |
+2B C2 | 83 F8 02 | 0F 85 D2 01 00 00 | E8 | 39 72 FB FF | 85 C0 | 0F 85 A7 D3 FF FF | ...
+                                    ^^ patch site                ^^^^^^^^^^^ call rel32
+```
+
+Everything up to and including the `E8` opcode is stable across all eight releases. But the bytes *after* it — the `call rel32` displacement and a downstream `lea [ebp+disp32]` — are **relative addresses that shift whenever code moves**:
+
+| | b18 @`0x916FC` | b19 @`0x9184C` |
+| :--- | :--- | :--- |
+| after the patch site | `E8 39 72 FB FF` | `E8 A9 75 FB FF` |
+| downstream `lea` | `8D 8D 74 FE 01 00` | `8D 8D C4 FE 01 00` |
+
+Two bytes in the `call` and one byte in the `lea` were enough to break the whole match. Because Site #11 is a **required** site, one miss aborts the entire patch with zero bytes written — which is exactly why the user saw a fully stock binary plus both dialogs.
+
+**Fix — rebuild the signature inside the proven-invariant window**
+
+A maximal common-invariant run containing the patch offset was computed across all **eight** releases:
+
+- left-identical: **22 bytes**
+- right-identical after the 2-byte patch: **5 bytes**
+- therefore the longest possible signature is **29 bytes**, with `patchOffsetInSig` moving **24 -> 22**
+
+New signature:
+
+```
+1B02008D50018D6424008A084084C975F92BC283F802 0F85 D2010000E8
+                                              ^^^^ patch site (offset 22)
+```
+
+Verified dual-state uniqueness (original = 1 hit, patched = 0 hits) in all eight releases. Deliberately **excludes** the `call rel32` and the `lea disp32`.
+
+**Semantic re-verification**
+
+`jne 0x92624` at `0x9184C` (VA `0x9244C`) — identical mnemonic to build 18's `jne 0x924d4`; only the branch target moved with the code. Patch `0F85` -> `90 E9` decodes as `nop ; jmp 0x92624`, byte length preserved (6 = 1 + 5).
+
+**Anti-tamper forensics**
+
+The UTF-16 resource-string diff vs build 18 yields **19 new strings**, all UI text (`Use "Details" view for "Save As" dialog`, `Customize Start download dialog`) or detection artefacts. **None** relate to licensing, trials, or update enforcement. No new defensive mechanism was introduced.
+
+**Verification**
+
+| Item | Result |
+| :--- | :--- |
+| Sites changed | **1** (Site #11 signature only) |
+| Patched file size | 6,724,096 bytes (= `pe.ImageEnd`) |
+| Patched SHA-256 | `2C01E7D89E7E4B98A0AC19B1A4A2A61D37655C784DF36DE90DA99FAC2B75571E` |
+| Patched PE checksum | `0x0066DF63` |
+| Differential byte audit | 33 changed bytes, **0 outside whitelist** + 10,608 B Authenticode truncation |
+| Regression tests | **148 / 148 PASS** (was 133) |
+| Legacy zero-regression | builds 10 / 11.2 / 11.3 / 12.3 / 15.3 / 16.3 / 18.3 patched hashes byte-identical |
+
+**Runtime confirmation**: cold start yields exactly **one** visible window (`#32770`, title `Internet Download Manager 6.43`, no `(Trial)`), no trial-expired dialog, no registration dialog, and IDM self-reports `idmvers = v6.43b19 Full`. The stale b18 backup was archived as `IDMan.exe.BAK.6.43.18.3` and refreshed with the build 19 stock binary.
+
+> **Methodology takeaway — the signature-boundary lesson**: a signature should stop at a byte that is *provably* invariant, never merely at the first byte that happens to differ today. The previous 62-byte signature "worked" across six releases not because it was correct, but because the `call` target and the `lea` displacement had not yet moved. **Relative-address fields are time bombs**: stable until the surrounding code shifts, then they break silently. Whenever a signature spans a `call rel32`, `jmp rel32`, `lea [reg+disp32]`, or any absolute/relative address, cut it before that field and extend in the other direction instead.
 
 ---
 
@@ -327,29 +411,31 @@ IDM_Pro_Tool/
 
 This toolkit is rigorously tested against official retail distribution binaries:
 
-| Verification Item | build 10 | build 11 (6.43.11.2) | build 11 (6.43.11.3) | build 12 (6.43.12.3) | build 15 (6.43.15.3) | build 16 (6.43.16.3) | build 18 (6.43.18.3) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Product Version** | `IDMan.exe` v6.43.10.2 | v6.43.11.2 | v6.43.11.3 | v6.43.12.3 | v6.43.15.3 | v6.43.16.3 | v6.43.18.3 |
-| **Stock File Size** | 6,199,664 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,201,712 bytes | 6,490,480 bytes | 6,517,104 bytes |
-| **Stock SHA-256** | `03CC62E9…D16D607C` | `E8B0459D…9AB9DD4E69` | `D0993EC0…7CDB194C6A` | `7B8D9ABA…099F214E` | `279CEED9…8A7CE737` | `75AC33A7…C2145285` | `67D2D6AA…25C7E686` |
-| **Stock PE Checksum** | `0x005ECD00` | `0x005EF1D7` | `0x005E9C44` | `0x005EF806` | `0x005F549C` | `0x00630D90` | `0x00643BFE` |
-| **Patched File Size** | 6,189,056 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,191,104 bytes | 6,479,872 bytes | 6,506,496 bytes |
-| **Patched SHA-256 (v1.3.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `F4CF6939…20F920A5F4` | — | — | — | — |
-| **Patched Checksum (v1.3.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005F4B5D` | — | — | — | — |
-| **Patched SHA-256 (v1.4.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | — | — | — | — |
-| **Patched Checksum (v1.4.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | — | — | — | — |
-| **Patched SHA-256 (v1.5.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | `B9B6F951…07739B3E` | `5005D219…3F43466C` | — | — |
-| **Patched Checksum (v1.5.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | `0x005F6E1F` | `0x005EC77B` | — | — |
-| **Patched SHA-256 (v1.5.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | — | — |
-| **Patched Checksum (v1.5.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | — | — |
-| **Patched SHA-256 (v1.6.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | — |
-| **Patched Checksum (v1.6.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | — |
-| **Patched SHA-256 (v1.6.2)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` |
-| **Patched Checksum (v1.6.2)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` |
+| Verification Item | build 10 | build 11 (6.43.11.2) | build 11 (6.43.11.3) | build 12 (6.43.12.3) | build 15 (6.43.15.3) | build 16 (6.43.16.3) | build 18 (6.43.18.3) | build 19 (6.43.19.3) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | --- |
+| **Product Version** | `IDMan.exe` v6.43.10.2 | v6.43.11.2 | v6.43.11.3 | v6.43.12.3 | v6.43.15.3 | v6.43.16.3 | v6.43.18.3 | v6.43.19.3 |
+| **Stock File Size** | 6,199,664 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,201,712 bytes | 6,490,480 bytes | 6,517,104 bytes | 6,734,704 bytes |
+| **Stock SHA-256** | `03CC62E9…D16D607C` | `E8B0459D…9AB9DD4E69` | `D0993EC0…7CDB194C6A` | `7B8D9ABA…099F214E` | `279CEED9…8A7CE737` | `75AC33A7…C2145285` | `67D2D6AA…25C7E686` | `1FDD2B36…5B52543A` |
+| **Stock PE Checksum** | `0x005ECD00` | `0x005EF1D7` | `0x005E9C44` | `0x005EF806` | `0x005F549C` | `0x00630D90` | `0x00643BFE` | `0x00678EE2` |
+| **Patched File Size** | 6,189,056 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,191,104 bytes | 6,479,872 bytes | 6,506,496 bytes | 6,724,096 bytes |
+| **Patched SHA-256 (v1.3.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `F4CF6939…20F920A5F4` | — | — | — | — | — |
+| **Patched Checksum (v1.3.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005F4B5D` | — | — | — | — | — |
+| **Patched SHA-256 (v1.4.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | — | — | — | — | — |
+| **Patched Checksum (v1.4.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | — | — | — | — | — |
+| **Patched SHA-256 (v1.5.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | `B9B6F951…07739B3E` | `5005D219…3F43466C` | — | — | — |
+| **Patched Checksum (v1.5.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | `0x005F6E1F` | `0x005EC77B` | — | — | — |
+| **Patched SHA-256 (v1.5.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | — | — | — |
+| **Patched Checksum (v1.5.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | — | — | — |
+| **Patched SHA-256 (v1.6.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | — | — |
+| **Patched Checksum (v1.6.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | — | — |
+| **Patched SHA-256 (v1.6.2)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | — |
+| **Patched SHA-256 (v1.6.3)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` |
+| **Patched Checksum (v1.6.2)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | — |
+| **Patched Checksum (v1.6.3)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` |
 
 > *Note on Historical Hashes*: Legacy crack releases (e.g. v20.7) populated the PE checksum field with `0x005F0BEA`. Exhaustive algorithmic analysis proves this value corresponds to no valid Microsoft checksum standard. This toolkit writes the **mathematically valid standard checksum**.
 
-> *Signature Invariance*: AOB patterns are anchored in multi-version invariant byte sequences, naturally immune to relocation noise. The 15 required sites match uniquely across all seven tested releases (including Site #16); Site #15 automatically activates on build 11.3+ via the `Optional` subsystem.
+> *Signature Invariance*: AOB patterns are anchored in multi-version invariant byte sequences, naturally immune to relocation noise. The 15 required sites match uniquely across all eight tested releases (including Site #16); Site #15 automatically activates on build 11.3+ via the `Optional` subsystem.
 
 ---
 
