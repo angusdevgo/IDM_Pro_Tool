@@ -5,6 +5,8 @@ cd /d "%~dp0.."
 "%CSC%" /nologo /target:exe /platform:x64 /codepage:65001 /main:IDM_Toolkit_Wpf.QuickPatch ^
   /lib:"%WPF%" ^
   /r:System.dll /r:System.Core.dll /r:Microsoft.CSharp.dll /r:System.Xaml.dll ^
+  /r:System.Web.Extensions.dll ^
   /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll ^
-  /out:tests\QuickPatch.exe src\Program.cs tests\QuickPatch.cs
+  /out:tests\QuickPatch.exe src\*.cs tests\QuickPatch.cs
 echo BUILD_EXIT=%ERRORLEVEL%
+exit /b %ERRORLEVEL%

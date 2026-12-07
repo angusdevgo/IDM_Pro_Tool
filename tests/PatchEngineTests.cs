@@ -347,6 +347,39 @@ namespace IDM_Toolkit_Wpf
             Check("中文模式下 TranslateLog 原样返回", I18n.TranslateLog("================= 开始执行模式一：极速深度解锁 =================").Contains("开始执行模式一"));
             Console.WriteLine();
 
+            // AOB 通配符与自更新 JSON 解析单元测试
+            Console.WriteLine("=======================================================");
+            Console.WriteLine("=== AOB 通配符 (??) 与 SelfUpdater JSON 解析测试");
+            Console.WriteLine("=======================================================");
+            byte[] sampleBuf = new byte[] { 0x90, 0x85, 0xC0, 0x0F, 0x85, 0x12, 0x34, 0x56, 0x78, 0x89, 0x7D, 0xE8 };
+            bool[] wMask;
+            byte[] wNeedle = MainWindow.AobPoint.HexToBytesWithMask("85C00F85????????897DE8", out wMask);
+            Check("通配符掩码解析正确（4 字节通配）",
+                  wNeedle.Length == 11 && wMask[0] && wMask[3] && !wMask[4] && !wMask[7] && wMask[8]);
+            Check("通配符 IndexOf 命中任意 rel32 偏移",
+                  MainWindow.NativeBinaryPatcher.IndexOf(sampleBuf, wNeedle, wMask, 0) == 1);
+            byte[] sampleBuf2 = new byte[] { 0x90, 0x85, 0xC0, 0x0F, 0x84, 0x12, 0x34, 0x56, 0x78, 0x89, 0x7D, 0xE8 };
+            Check("通配符 IndexOf 拒绝非通配字节不匹配",
+                  MainWindow.NativeBinaryPatcher.IndexOf(sampleBuf2, wNeedle, wMask, 0) == -1);
+
+            string fakeJson = "{\"tag_name\":\"v9.9.9\",\"body\":\"Line1\\nLine2\",\"assets\":["
+                + "{\"name\":\"IDM_Pro_Tool_v9.9.9.zip\",\"browser_download_url\":\"https://example.com/a.zip\"},"
+                + "{\"name\":\"IDM_Pro_Tool.exe\",\"browser_download_url\":\"https://example.com/IDM_Pro_Tool.exe\"},"
+                + "{\"name\":\"IDM_Pro_Tool.exe.sha256\",\"browser_download_url\":\"https://example.com/IDM_Pro_Tool.exe.sha256\"}"
+                + "]}";
+            MainWindow.SelfUpdater.ReleaseInfo rel = MainWindow.SelfUpdater.ParseReleaseJson(fakeJson);
+            Check("ParseReleaseJson 正确解析 tag_name 与 Newer", rel != null && rel.Tag == "v9.9.9" && rel.Newer);
+            Check("ParseReleaseJson 正确解析完整 body", rel != null && rel.Body == "Line1\nLine2");
+            Check("ParseReleaseJson 正确匹配 exe 与 sha256 资产",
+                  rel != null && rel.ExeUrl.EndsWith("/IDM_Pro_Tool.exe") && rel.HashUrl.EndsWith("/IDM_Pro_Tool.exe.sha256"));
+
+            I18n.SetLanguage(AppLanguage.En);
+            string peTruncErr;
+            MainWindow.PeImageUtil.IsValidImage(d3, out peTruncErr);
+            Check("英文模式下 PE 节区截断报错无中文残留", !string.IsNullOrEmpty(peTruncErr) && !Regex.IsMatch(peTruncErr, @"[\u4e00-\u9fa5]"));
+            I18n.SetLanguage(AppLanguage.Zh);
+            Console.WriteLine();
+
             Console.WriteLine("=======================================================");
             Console.WriteLine("  测试结果:  PASS = " + pass + "   FAIL = " + fail);
             Console.WriteLine("=======================================================");
