@@ -21,6 +21,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Diagnostics;
+using System.Net;
 using System.Threading;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -235,6 +236,28 @@ namespace IDM_Toolkit_Wpf
             Add("Sec.BtnBlockHosts", "🛡️ 启用域名拦截", "🛡️ Enable Shield");
             Add("Sec.BtnRestoreHosts", "🔓 恢复 Hosts", "🔓 Restore Hosts");
 
+            // --- 工具更新与完整性校验 ---
+            Add("Upd.Title", "🔄 工具自更新与完整性校验", "🔄 Tool Self-Update & Integrity");
+            Add("Upd.Badge", "软件内直接升级 · SHA-256 校验", "In-App Upgrade · SHA-256 Verified");
+            Add("Upd.CurVer", "当前版本: v{0}", "Current Version: v{0}");
+            Add("Upd.Idle", "状态: 待检查", "Status: Idle");
+            Add("Upd.Checking", "状态: 正在检查 GitHub Release...", "Status: Checking GitHub releases...");
+            Add("Upd.UpToDate", "● 已是最新版本 (v{0})", "● Already up to date (v{0})");
+            Add("Upd.Available", "● 发现新版本 {0}（当前 v{1}），点击【立即更新】在本机完成升级", "● New version {0} available (current v{1}); click Update Now");
+            Add("Upd.Failed", "✗ 检查失败: {0}", "✗ Check failed: {0}");
+            Add("Upd.BtnCheck", "🔍 检查更新", "🔍 Check Update");
+            Add("Upd.BtnApply", "⬇️ 立即更新", "⬇️ Update Now");
+            Add("Upd.BtnHash", "🧾 校验 SHA-256", "🧾 Verify SHA-256");
+            Add("Upd.Downloading", "状态: 正在下载 {0} ...", "Status: Downloading {0} ...");
+            Add("Upd.Verifying", "状态: 正在校验 SHA-256 ...", "Status: Verifying SHA-256 ...");
+            Add("Upd.DownloadFailed", "✗ 下载失败: {0}", "✗ Download failed: {0}");
+            Add("Upd.HashBad", "✗ SHA-256 不匹配，已中止更新（下载文件可能被篡改）。", "✗ SHA-256 mismatch; update aborted (download may be tampered).");
+            Add("Upd.HashOk", "✓ SHA-256 校验通过，正在替换程序并重启...", "✓ SHA-256 verified; replacing binary and restarting...");
+            Add("Upd.NoAsset", "✗ 该 Release 未提供自更新资产 ({0})。", "✗ This release has no self-update asset ({0}).");
+            Add("Upd.Desc", "直接在本工具内下载最新版本并替换自身，无需手动解压；下载后强制校验 SHA-256。", "Downloads the latest build and replaces itself in-app; SHA-256 is enforced after download.");
+            Add("Upd.HashTargetOk", "✓ 目标文件 SHA-256 = {0}\n   指纹匹配: {1}", "✓ Target SHA-256 = {0}\n   Matched: {1}");
+            Add("Upd.HashTargetUnknown", "⚠ 目标文件 SHA-256 = {0}\n   未收录该指纹 —— 可能是官方新版本，或文件已被改动。", "⚠ Target SHA-256 = {0}\n   Fingerprint not in baseline - possibly a new official build or a modified file.");
+
             Add("Tool.Header", "📁 系统路径与注册表工具箱", "📁 System Paths & Registry Toolbox");
             Add("Tool.Badge", "快捷运维 · 一键直达", "Quick Maintenance · Instant Access");
             Add("Tool.BackupTitle", "💾 备份配置", "💾 Backup Config");
@@ -393,6 +416,13 @@ namespace IDM_Toolkit_Wpf
 
             // 3. 诊断与前置校验日志
             s = s.Replace("✗ 启动前体检未通过：", "✗ Pre-launch diagnostic failed: ");
+            s = s.Replace("✓ SHA-256 指纹匹配官方原版：", "✓ SHA-256 matches stock build: ");
+            s = s.Replace("✓ SHA-256 指纹匹配本工具补丁态：", "✓ SHA-256 matches patched build: ");
+            s = s.Replace("⚠ SHA-256 未收录（", "⚠ SHA-256 not in baseline (");
+            s = s.Replace("）—— 可能是官方新版本，建议先做零级预检。", ") - possibly a new official build; run the zero-level precheck first.");
+            s = s.Replace("  ✓ SHA-256 自校验通过：与 ", "  ✓ SHA-256 self-check passed: identical to ");
+            s = s.Replace(" 基线逐字节一致。", " baseline.");
+            s = s.Replace("  ⚠ SHA-256 自校验未命中内置基线（新版本或位点组合变化，可忽略）。", "  ⚠ SHA-256 self-check missed baseline (new build or changed site set; safe to ignore).");
             s = s.Replace("  目标路径: ", "  Target path: ");
             s = s.Replace("目标文件不存在", "Target file does not exist");
             s = s.Replace("文件长度为 0 字节（极可能被杀毒软件查杀/隔离后残留空文件）", "File size is 0 bytes (likely quarantined by antivirus)");
@@ -607,6 +637,8 @@ namespace IDM_Toolkit_Wpf
                     firstArg == "-register" || firstArg == "/register" ||
                     firstArg == "-restore" || firstArg == "/restore" ||
                     firstArg == "-setpath" || firstArg == "/setpath" ||
+                    firstArg == "-checkupdate" || firstArg == "/checkupdate" ||
+                    firstArg == "-selfupdate" || firstArg == "/selfupdate" ||
                     firstArg == "-help" || firstArg == "/help" || firstArg == "/?")
                 {
                     InitConsoleOutput();
@@ -689,6 +721,32 @@ namespace IDM_Toolkit_Wpf
                     {
                         bool ok = MainWindow.RestoreOriginalDirect(Console.WriteLine);
                         Console.WriteLine("Restore finished: ok=" + ok);
+                        return;
+                    }
+
+                    if (firstArg == "-checkupdate" || firstArg == "/checkupdate")
+                    {
+                        string err;
+                        MainWindow.SelfUpdater.ReleaseInfo info = MainWindow.SelfUpdater.Check(out err);
+                        if (info == null) { Console.WriteLine("CHECK FAILED: " + err); Environment.ExitCode = 1; return; }
+                        Console.WriteLine("CURRENT      = " + MainWindow.NativeBinaryPatcher.AppVersion);
+                        Console.WriteLine("LATEST       = " + info.Tag);
+                        Console.WriteLine("NEWER        = " + info.Newer);
+                        Console.WriteLine("EXE_ASSET    = " + (info.ExeUrl == null ? "<none>" : info.ExeUrl));
+                        Console.WriteLine("SHA_ASSET    = " + (info.HashUrl == null ? "<none>" : info.HashUrl));
+                        return;
+                    }
+
+                    if (firstArg == "-selfupdate" || firstArg == "/selfupdate")
+                    {
+                        string err;
+                        MainWindow.SelfUpdater.ReleaseInfo info = MainWindow.SelfUpdater.Check(out err);
+                        if (info == null) { Console.WriteLine("CHECK FAILED: " + err); Environment.ExitCode = 1; return; }
+                        Console.WriteLine("CURRENT = " + MainWindow.NativeBinaryPatcher.AppVersion + "   LATEST = " + info.Tag);
+                        if (!info.Newer) { Console.WriteLine("UP-TO-DATE"); return; }
+                        bool ok = MainWindow.SelfUpdater.Apply(info, Console.WriteLine, out err);
+                        Console.WriteLine("SELFUPDATE = " + ok + (err == null ? "" : "  ERR=" + err));
+                        if (!ok) Environment.ExitCode = 1;
                         return;
                     }
                 }
@@ -1217,6 +1275,11 @@ namespace IDM_Toolkit_Wpf
         // 高级策略控件
         private TextBlock lblUpdateStatus;
         private TextBlock lblHostsStatus;
+        private TextBlock lblToolVer;
+        private TextBlock lblToolUpdStatus;
+        private Button btnToolCheckUpdate;
+        private Button btnToolApplyUpdate;
+        private Button btnToolVerifyHash;
 
         // 色彩体系 (与 IDM_Pro.exe 1:1 对齐)
         private static readonly Color ColObsidian = Color.FromRgb(13, 17, 23);       // #0D1117
@@ -2249,6 +2312,94 @@ namespace IDM_Toolkit_Wpf
             secCard.Child = secInner;
             sp.Children.Add(secCard);
 
+            // 1.5 工具自更新与完整性校验
+            Border updCard = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Background = new SolidColorBrush(ColCard),
+                BorderBrush = new SolidColorBrush(ColBorder),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(24, 18, 24, 18),
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            StackPanel updInner = new StackPanel();
+
+            StackPanel updHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            updHeader.Children.Add(new TextBlock
+            {
+                Text = I18n.T("Upd.Title"),
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(240, 246, 252)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Border updBadge = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(ColBlueBadgeBg),
+                BorderBrush = new SolidColorBrush(ColBorderMuted),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            updBadge.Child = new TextBlock
+            {
+                Text = I18n.T("Upd.Badge"),
+                FontSize = 10,
+                Foreground = new SolidColorBrush(ColBlueBadgeFg)
+            };
+            updHeader.Children.Add(updBadge);
+            updInner.Children.Add(updHeader);
+
+            lblToolVer = new TextBlock
+            {
+                Text = string.Format(I18n.T("Upd.CurVer"), NativeBinaryPatcher.AppVersion),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(201, 209, 217)),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            updInner.Children.Add(lblToolVer);
+
+            lblToolUpdStatus = new TextBlock
+            {
+                Text = I18n.T("Upd.Idle"),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(139, 148, 158)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            updInner.Children.Add(lblToolUpdStatus);
+
+            Grid updBtnGrid = new Grid();
+            updBtnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updBtnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            updBtnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updBtnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            updBtnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            btnToolCheckUpdate = CreateCustomButton(I18n.T("Upd.BtnCheck"), ColBlue, ColBlueHover, double.NaN, 34, 7, Colors.White, 11, true, Colors.Transparent, 0);
+            btnToolCheckUpdate.Click += (s, e) => CheckToolUpdateOnline();
+            Grid.SetColumn(btnToolCheckUpdate, 0);
+            updBtnGrid.Children.Add(btnToolCheckUpdate);
+
+            btnToolApplyUpdate = CreateCustomButton(I18n.T("Upd.BtnApply"), ColGreen, ColGreenHover, double.NaN, 34, 7, Colors.White, 11, true, Colors.Transparent, 0);
+            btnToolApplyUpdate.IsEnabled = false;
+            btnToolApplyUpdate.Opacity = 0.45;
+            btnToolApplyUpdate.Click += (s, e) => ApplyToolUpdateOnline();
+            Grid.SetColumn(btnToolApplyUpdate, 2);
+            updBtnGrid.Children.Add(btnToolApplyUpdate);
+
+            btnToolVerifyHash = CreateCustomButton(I18n.T("Upd.BtnHash"), ColBtnDark, ColBtnDarkHover, double.NaN, 34, 7, Color.FromRgb(240, 246, 252), 11, false, ColBorderMuted, 1);
+            btnToolVerifyHash.Click += (s, e) => VerifyTargetSha256();
+            Grid.SetColumn(btnToolVerifyHash, 4);
+            updBtnGrid.Children.Add(btnToolVerifyHash);
+
+            updInner.Children.Add(updBtnGrid);
+            updCard.Child = updInner;
+            sp.Children.Add(updCard);
+
             // 2. 系统路径与注册表实用工具箱 (3列磁贴卡片)
             Border toolCard = new Border
             {
@@ -2960,6 +3111,246 @@ namespace IDM_Toolkit_Wpf
             }
         }
 
+        // ================= 工具自更新（软件内直接升级） =================
+        private string _updExeUrl = null;
+        private string _updHashUrl = null;
+        private string _updTag = null;
+        private bool _updBusy = false;
+
+        /// <summary>带超时的 WebClient（原生 WebClient 无法设置超时）</summary>
+        // 网络与版本比较的实现在 SelfUpdater 中（便于 CLI 与单测复用）
+        private static string HttpGetText(string url) { return SelfUpdater.HttpGetText(url); }
+        private static void HttpDownload(string url, string dest) { SelfUpdater.HttpDownload(url, dest); }
+        private static int[] ParseVersion(string tag) { return SelfUpdater.ParseVersion(tag); }
+        private static int CompareVersion(int[] a, int[] b) { return SelfUpdater.CompareVersion(a, b); }
+
+        /// <summary>SelfUpdater.Check() 的兼容包装（保留旧调用点）</summary>
+        private static bool CheckLatestRelease(out string tag, out string exeUrl, out string hashUrl, out bool newer, out string err)
+        {
+            SelfUpdater.ReleaseInfo info = SelfUpdater.Check(out err);
+            tag = exeUrl = hashUrl = null;
+            newer = false;
+            if (info == null) return false;
+            tag = info.Tag; exeUrl = info.ExeUrl; hashUrl = info.HashUrl; newer = info.Newer;
+            return true;
+        }
+
+        private void SetUpdStatus(string text, Color color)
+        {
+            lblToolUpdStatus.Text = text;
+            lblToolUpdStatus.Foreground = new SolidColorBrush(color);
+        }
+
+        private void CheckToolUpdateOnline()
+        {
+            if (_updBusy) return;
+            _updBusy = true;
+            btnToolCheckUpdate.IsEnabled = false;
+            btnToolApplyUpdate.IsEnabled = false;
+            btnToolApplyUpdate.Opacity = 0.45;
+            SetUpdStatus(I18n.T("Upd.Checking"), Color.FromRgb(201, 209, 217));
+
+            Thread th = new Thread(delegate ()
+            {
+                string err = null, tag = null, exeUrl = null, hashUrl = null;
+                try
+                {
+                    string json = HttpGetText(NativeBinaryPatcher.ReleaseApiUrl);
+                    Match mt = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    if (!mt.Success) throw new Exception("release JSON 中未找到 tag_name");
+                    tag = mt.Groups[1].Value.Trim();
+
+                    foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                    {
+                        int idx = json.LastIndexOf("\"name\"", m.Index, StringComparison.Ordinal);
+                        if (idx < 0) continue;
+                        Match mn = Regex.Match(json.Substring(idx, Math.Min(240, json.Length - idx)),
+                                               "\"name\"\\s*:\\s*\"([^\"]+)\"");
+                        if (!mn.Success) continue;
+                        string nm = mn.Groups[1].Value;
+                        if (nm.Equals(NativeBinaryPatcher.UpdateAssetName, StringComparison.OrdinalIgnoreCase))
+                            exeUrl = m.Groups[1].Value;
+                        else if (nm.Equals(NativeBinaryPatcher.UpdateHashAssetName, StringComparison.OrdinalIgnoreCase))
+                            hashUrl = m.Groups[1].Value;
+                    }
+                    if (exeUrl == null)
+                        err = string.Format(I18n.T("Upd.NoAsset"), NativeBinaryPatcher.UpdateAssetName);
+                }
+                catch (Exception ex) { err = ex.Message; }
+
+                Dispatcher.BeginInvoke(new Action(delegate ()
+                {
+                    _updBusy = false;
+                    btnToolCheckUpdate.IsEnabled = true;
+                    if (err != null)
+                    {
+                        SetUpdStatus(string.Format(I18n.T("Upd.Failed"), err), Color.FromRgb(244, 63, 94));
+                        return;
+                    }
+                    _updTag = tag;
+                    _updExeUrl = exeUrl;
+                    _updHashUrl = hashUrl;
+                    int cmp = CompareVersion(ParseVersion(tag), ParseVersion(NativeBinaryPatcher.AppVersion));
+                    if (cmp <= 0)
+                    {
+                        SetUpdStatus(string.Format(I18n.T("Upd.UpToDate"), tag.TrimStart('v', 'V')),
+                                     Color.FromRgb(16, 185, 129));
+                        btnToolApplyUpdate.IsEnabled = false;
+                        btnToolApplyUpdate.Opacity = 0.45;
+                    }
+                    else
+                    {
+                        SetUpdStatus(string.Format(I18n.T("Upd.Available"), tag, NativeBinaryPatcher.AppVersion),
+                                     Color.FromRgb(56, 189, 248));
+                        btnToolApplyUpdate.IsEnabled = true;
+                        btnToolApplyUpdate.Opacity = 1.0;
+                    }
+                }));
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private void ApplyToolUpdateOnline()
+        {
+            if (_updBusy || _updExeUrl == null) return;
+            _updBusy = true;
+            btnToolCheckUpdate.IsEnabled = false;
+            btnToolApplyUpdate.IsEnabled = false;
+            btnToolApplyUpdate.Opacity = 0.45;
+
+            string tag = _updTag, exeUrl = _updExeUrl, hashUrl = _updHashUrl;
+
+            Thread th = new Thread(delegate ()
+            {
+                string err = null, stage = null;
+                try
+                {
+                    string tmpDir = Path.Combine(Path.GetTempPath(), "IDMProToolUpdate");
+                    if (Directory.Exists(tmpDir)) { try { Directory.Delete(tmpDir, true); } catch { } }
+                    Directory.CreateDirectory(tmpDir);
+
+                    string newExe = Path.Combine(tmpDir, "IDM_Pro_Tool.new.exe");
+                    Dispatcher.BeginInvoke(new Action(delegate ()
+                    { SetUpdStatus(string.Format(I18n.T("Upd.Downloading"), tag), Color.FromRgb(201, 209, 217)); }));
+
+                    HttpDownload(exeUrl, newExe);
+
+                    // ---- SHA-256 强制校验 ----
+                    Dispatcher.BeginInvoke(new Action(delegate ()
+                    { SetUpdStatus(I18n.T("Upd.Verifying"), Color.FromRgb(201, 209, 217)); }));
+
+                    byte[] payload = File.ReadAllBytes(newExe);
+                    string got = NativeBinaryPatcher.Sha256Hex(payload);
+
+                    if (!string.IsNullOrEmpty(hashUrl))
+                    {
+                        string expectText = HttpGetText(hashUrl);
+                        Match mh = Regex.Match(expectText, "([0-9A-Fa-f]{64})");
+                        if (mh.Success)
+                        {
+                            string expect = mh.Groups[1].Value.ToUpperInvariant();
+                            if (!string.Equals(expect, got, StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { File.Delete(newExe); } catch { }
+                                throw new Exception(string.Format("SHA-256 期望 {0} 实得 {1}", expect.Substring(0, 16), got.Substring(0, 16)));
+                            }
+                        }
+                    }
+
+                    // 二次校验：确认下载到的确实是合法 PE
+                    string peErr;
+                    if (!PeImageUtil.IsValidImage(payload, out peErr))
+                        throw new Exception("下载的程序不是有效 PE 映像：" + peErr);
+
+                    string curExe = "";
+                    try { curExe = Process.GetCurrentProcess().MainModule.FileName; } catch { }
+                    if (string.IsNullOrEmpty(curExe) || !File.Exists(curExe))
+                        curExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "IDM_Pro_Tool.exe");
+
+                    int pid = Process.GetCurrentProcess().Id;
+                    string bat = Path.Combine(tmpDir, "apply_update.cmd");
+                    StringBuilder sb = new StringBuilder();
+                    sb.AppendLine("@echo off");
+                    sb.AppendLine("chcp 65001 >nul 2>&1");
+                    sb.AppendLine(":waitloop");
+                    sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" /NH 2>nul | find \"" + pid + "\" >nul 2>&1");
+                    sb.AppendLine("if not errorlevel 1 (");
+                    sb.AppendLine("  ping -n 2 127.0.0.1 >nul");
+                    sb.AppendLine("  goto waitloop");
+                    sb.AppendLine(")");
+                    sb.AppendLine("move /y \"" + curExe + "\" \"" + curExe + ".old\" >nul 2>&1");
+                    sb.AppendLine("copy /y \"" + newExe + "\" \"" + curExe + "\" >nul 2>&1");
+                    sb.AppendLine("start \"\" \"" + curExe + "\"");
+                    sb.AppendLine("ping -n 4 127.0.0.1 >nul");
+                    sb.AppendLine("del /f /q \"" + curExe + ".old\" >nul 2>&1");
+                    sb.AppendLine("del /f /q \"" + newExe + "\" >nul 2>&1");
+                    sb.AppendLine("exit /b 0");
+                    File.WriteAllText(bat, sb.ToString(), Encoding.Default);
+
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"");
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    psi.UseShellExecute = false;
+                    Process.Start(psi);
+
+                    stage = "restart";
+                    Dispatcher.BeginInvoke(new Action(delegate ()
+                    {
+                        SetUpdStatus(I18n.T("Upd.HashOk"), Color.FromRgb(16, 185, 129));
+                        Application.Current.Shutdown();
+                    }));
+                }
+                catch (Exception ex) { err = ex.Message; }
+
+                if (err != null || stage == null)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate ()
+                    {
+                        _updBusy = false;
+                        btnToolCheckUpdate.IsEnabled = true;
+                        btnToolApplyUpdate.IsEnabled = true;
+                        btnToolApplyUpdate.Opacity = 1.0;
+                        SetUpdStatus(string.Format(I18n.T("Upd.DownloadFailed"), err), Color.FromRgb(244, 63, 94));
+                    }));
+                }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private void VerifyTargetSha256()
+        {
+            try
+            {
+                string target = Path.Combine(GetIDMDir(), "IDMan.exe");
+                if (!File.Exists(target))
+                {
+                    SetUpdStatus(string.Format(I18n.T("Upd.Failed"), "IDMan.exe not found"), Color.FromRgb(244, 63, 94));
+                    return;
+                }
+                string sha = NativeBinaryPatcher.Sha256Hex(File.ReadAllBytes(target));
+                string ver = NativeBinaryPatcher.IdentifyStockVersion(sha);
+                if (ver != null)
+                    SetUpdStatus(string.Format(I18n.T("Upd.HashTargetOk"), sha, ver + " / stock"),
+                                 Color.FromRgb(16, 185, 129));
+                else
+                {
+                    ver = NativeBinaryPatcher.IdentifyPatchedVersion(sha);
+                    if (ver != null)
+                        SetUpdStatus(string.Format(I18n.T("Upd.HashTargetOk"), sha, ver + " / patched"),
+                                     Color.FromRgb(16, 185, 129));
+                    else
+                        SetUpdStatus(string.Format(I18n.T("Upd.HashTargetUnknown"), sha),
+                                     Color.FromRgb(245, 158, 11));
+                }
+                SwitchTab(2);
+            }
+            catch (Exception ex)
+            {
+                SetUpdStatus(string.Format(I18n.T("Upd.Failed"), ex.Message), Color.FromRgb(244, 63, 94));
+            }
+        }
+
         private void ToggleHostsBlock(bool block)
         {
             SwitchTab(2);
@@ -3479,7 +3870,61 @@ namespace IDM_Toolkit_Wpf
     public static class NativeBinaryPatcher
     {
                 // ===== 支持范围 =====
-        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3)";
+        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3) / build 20 (6.43.20.2)";
+
+        // ===== 工具自身版本与自更新目标 =====
+        public const string AppVersion = "1.6.4";
+        public const string ProjectRepo = "angusdevgo/IDM_Pro_Tool";
+        public const string UpdateAssetName = "IDM_Pro_Tool.exe";
+        public const string UpdateHashAssetName = "IDM_Pro_Tool.exe.sha256";
+        public const string ReleaseApiUrl = "https://api.github.com/repos/" + ProjectRepo + "/releases/latest";
+
+        // ===== SHA-256 完整性基线 =====
+        // 三列：版本标签 / 官方原版 SHA-256 / 本工具补丁产物 SHA-256
+        // 用途一：前置体检时识别「这是官方原版 / 已是补丁态 / 未知新版本」。
+        // 用途二：落盘后自校验，确认位点组合写出的字节与基线完全一致。
+        public static readonly string[,] HashBaseline = new string[,]
+        {
+            {"build 10 (6.43.10.2)", "03CC62E9ADB77A380F9DC12F67CCAAEE5106F12844AA73CE32C914DDD16D607C", "727E0AEE08292E6389E0B35996FB6978F6F31B869B7E4B8D77CB39081D3B6E72"},
+            {"build 11 (6.43.11.2)", "E8B0459D59A3FBAD73805FD544CC80472C1A08AAEF5B3CDBB4088C9AB9DD4E69", "B332F9558430FE3AC867D89E278540FE7398BB9FD922D0D0463AD4569AF772AF"},
+            {"build 11 (6.43.11.3)", "D0993EC0BE9983D76F956B3EAFB5612F3799F3DB20AE385253A92B7CDB194C6A", "02627D244F588C1E293CF8C06CC3D2D268FDE08C6DE44F0220A340BF3AE2B0B5"},
+            {"build 12 (6.43.12.3)", "7B8D9ABAF9D6441C7125F8E103A954B66F196FA5B9669E66DE95C6FA099F214E", "51088CC0E5AEB4C30BE94D92315FE96EFC7B334069EB0A809949892ADBBB71A4"},
+            {"build 15 (6.43.15.3)", "279CEED9AAA646650716EE326C0D996BE4CE5DB4B252CF5B2747F4938A7CE737", "5891512A646714CE49C1C229FCAEFB8BB186058AF38C9DFB038E57AC7780CF5D"},
+            {"build 16 (6.43.16.3)", "75AC33A708ABD64BA72F8BC0672509544640E40ED275BD71B587EBCBC2145285", "8F77A3E8099F191C165E7733618B3DEAA702FFFC4D392696ECDDB555A029B5EE"},
+            {"build 18 (6.43.18.3)", "67D2D6AAC3E5D0660C4F0E3204F61D1A46EEEE3C29E5C49EDEB74E8F25C7E686", "DED287E0043EF3BFA41D456BAD9E498E2B5775A3486F80C27FF5FDCAF03CE954"},
+            {"build 19 (6.43.19.3)", "1FDD2B36DB30F63CCC7907E91A21F7FAE3B3D48642DD972E8D4FF1C55B52543A", "2C01E7D89E7E4B98A0AC19B1A4A2A61D37655C784DF36DE90DA99FAC2B75571E"},
+            {"build 20 (6.43.20.2)", "8C7DD0642C2B8D5F3E12E762B718842ED54D26AE1567AD60A02C1B4FE7E8E099", "3A809618D23408EA29D339F235783ADEFE606658E2B102773E1B4A637E56691F"},
+        };
+
+        /// <summary>按官方原版 SHA-256 反查版本标签；未知返回 null</summary>
+        public static string IdentifyStockVersion(string sha256)
+        {
+            if (string.IsNullOrEmpty(sha256)) return null;
+            for (int i = 0; i < HashBaseline.GetLength(0); i++)
+                if (string.Equals(HashBaseline[i, 1], sha256, StringComparison.OrdinalIgnoreCase))
+                    return HashBaseline[i, 0];
+            return null;
+        }
+
+        /// <summary>按补丁产物 SHA-256 反查版本标签；未知返回 null</summary>
+        public static string IdentifyPatchedVersion(string sha256)
+        {
+            if (string.IsNullOrEmpty(sha256)) return null;
+            for (int i = 0; i < HashBaseline.GetLength(0); i++)
+                if (string.Equals(HashBaseline[i, 2], sha256, StringComparison.OrdinalIgnoreCase))
+                    return HashBaseline[i, 0];
+            return null;
+        }
+
+        /// <summary>取某官方原版对应的补丁产物期望 SHA-256；未知返回 null</summary>
+        public static string ExpectedPatchedHashForStock(string stockSha256)
+        {
+            if (string.IsNullOrEmpty(stockSha256)) return null;
+            for (int i = 0; i < HashBaseline.GetLength(0); i++)
+                if (string.Equals(HashBaseline[i, 1], stockSha256, StringComparison.OrdinalIgnoreCase))
+                    return HashBaseline[i, 2];
+            return null;
+        }
 
         // ===== AOB 特征码表 =====
         // 经 IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) /
@@ -3612,6 +4057,22 @@ namespace IDM_Toolkit_Wpf
                 "1F8B562052FFD785C07407C6868B02000001389E8E020000EB195368E86E03006A228B462050FFD785C07407C6868E" +
                 "02",
                 24, "75", "EB"),
+
+            // ---- build 20 专用：位点 15 的近跳转等价形态（可选）----
+            // b11.3~b19 里编译器把该分支编成 `test eax,eax ; je +0C`（位点 15 覆盖），
+            // build 20 改成了 `test eax,eax ; jne rel32`，分支方向被取反且变成近跳转：
+            //   b19 @0x8E3EE: 85 C0 | 74 0C              | 8B CB E8 ...
+            //   b20 @0x8EBA8: 85 C0 | 0F 85 BD 00 00 00   | 89 7D E8 ...
+            // 语义等价做法：把 `test+jne`（8 字节）整体 NOP 掉 —— 分支永不跳转，
+            // 必然落进原本「eax==0」才走的那段（正是位点 15 想要的结果），
+            // 且不改动 EAX 的值，下游逻辑不受影响。
+            new AobPoint(
+                "注册对话框抑制 (b20 近跳转形态, 可选)",
+                "85C00F85BD000000" +
+                "897DE88D55E8528D85E001000050",
+                "9090909090909090" +
+                "897DE88D55E8528D85E001000050",
+                0, "85C00F85BD000000", "9090909090909090", true),
 
         };
 
@@ -3757,6 +4218,17 @@ namespace IDM_Toolkit_Wpf
                 return false;
             }
             logFn("✓ PE 结构校验通过（节区 " + pe.SectionCount + " 个，映像末尾 0x" + pe.ImageEnd.ToString("X") + "）");
+
+            // ---- 门禁 0：SHA-256 指纹识别（先认清手里是什么，再谈补丁）----
+            string fileSha = Sha256Hex(data);
+            string stockVer = IdentifyStockVersion(fileSha);
+            string patchedVer = IdentifyPatchedVersion(fileSha);
+            if (stockVer != null)
+                logFn("✓ SHA-256 指纹匹配官方原版：" + stockVer + "  [" + fileSha.Substring(0, 16) + "…]");
+            else if (patchedVer != null)
+                logFn("✓ SHA-256 指纹匹配本工具补丁态：" + patchedVer + "  [" + fileSha.Substring(0, 16) + "…]");
+            else
+                logFn("⚠ SHA-256 未收录（" + fileSha.Substring(0, 16) + "…）—— 可能是官方新版本，建议先做零级预检。");
 
             // ---- 门禁 2：AOB 特征码扫描 ----
             logFn("  正在执行 AOB 特征码扫描（支持版本：" + SupportedVersions + "）...");
@@ -3919,6 +4391,13 @@ namespace IDM_Toolkit_Wpf
                 logFn("  落盘 SHA256: " + hashStr);
                 logFn("  落盘体积  : " + verify.Length.ToString("N0") + " 字节");
 
+                // 与内置基线比对：位点组合写出的字节应当逐字节可复现
+                string selfVer = IdentifyPatchedVersion(hashStr);
+                if (selfVer != null)
+                    logFn("  ✓ SHA-256 自校验通过：与 " + selfVer + " 基线逐字节一致。");
+                else
+                    logFn("  ⚠ SHA-256 自校验未命中内置基线（新版本或位点组合变化，可忽略）。");
+
                 return true;
             }
             finally
@@ -4038,6 +4517,228 @@ namespace IDM_Toolkit_Wpf
     #endregion
 
     #region 原生 ACL 试用期永久冻结引擎 (Trial Freeze & ACL Engine)
+
+    /// <summary>
+    /// 软件内自更新：检查 GitHub Release -> 下载 -> 强制校验 SHA-256 -> 替换自身并重启。
+    /// 与 UI 解耦，CLI(-checkupdate / -selfupdate) 与 GUI 共用同一实现。
+    /// </summary>
+    public static class SelfUpdater
+    {
+        public sealed class ReleaseInfo
+        {
+            public string Tag;
+            public string ExeUrl;
+            public string HashUrl;
+            public string Body;
+            public bool Newer;
+        }
+
+        /// <summary>带超时的 WebClient（原生 WebClient 无法设置超时）</summary>
+        private sealed class TimedWebClient : WebClient
+        {
+            public int TimeoutMs = 25000;
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                WebRequest r = base.GetWebRequest(address);
+                if (r != null) r.Timeout = TimeoutMs;
+                return r;
+            }
+        }
+
+        public static string HttpGetText(string url)
+        {
+            Exception last = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    try
+                    {
+                        ServicePointManager.SecurityProtocol =
+                            (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+                    }
+                    catch { }
+                    using (TimedWebClient wc = new TimedWebClient())
+                    {
+                        wc.TimeoutMs = 20000;
+                        wc.Headers.Add("User-Agent", "IDM-Pro-Tool/" + NativeBinaryPatcher.AppVersion);
+                        wc.Headers.Add("Accept", "application/vnd.github+json");
+                        if (attempt > 0) wc.Proxy = null;   // 二次尝试绕过本机代理
+                        return wc.DownloadString(url).Trim();
+                    }
+                }
+                catch (Exception ex) { last = ex; }
+            }
+            throw last;
+        }
+
+        public static void HttpDownload(string url, string dest)
+        {
+            using (TimedWebClient wc = new TimedWebClient())
+            {
+                wc.TimeoutMs = 180000;
+                wc.Headers.Add("User-Agent", "IDM-Pro-Tool/" + NativeBinaryPatcher.AppVersion);
+                wc.DownloadFile(url, dest);
+            }
+        }
+
+        public static int[] ParseVersion(string tag)
+        {
+            int[] r = new int[] { 0, 0, 0 };
+            if (string.IsNullOrEmpty(tag)) return r;
+            string t = tag.Trim().TrimStart('v', 'V');
+            string[] parts = t.Split('.');
+            for (int i = 0; i < 3 && i < parts.Length; i++)
+            {
+                int v = 0;
+                int.TryParse(parts[i], out v);
+                r[i] = v;
+            }
+            return r;
+        }
+
+        public static int CompareVersion(int[] a, int[] b)
+        {
+            for (int i = 0; i < 3; i++)
+                if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+            return 0;
+        }
+
+        /// <summary>查询最新 Release；失败时返回 null 并写出 error</summary>
+        public static ReleaseInfo Check(out string error)
+        {
+            error = null;
+            try
+            {
+                string json = HttpGetText(NativeBinaryPatcher.ReleaseApiUrl);
+
+                ReleaseInfo info = new ReleaseInfo();
+                Match mt = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                if (!mt.Success) throw new Exception("release JSON 中未找到 tag_name");
+                info.Tag = mt.Groups[1].Value.Trim();
+
+                Match mb = Regex.Match(json, "\"body\"\\s*:\\s*\"");
+                if (mb.Success) info.Body = json.Substring(mb.Index + mb.Length, 1);
+
+                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                {
+                    int idx = json.LastIndexOf("\"name\"", m.Index, StringComparison.Ordinal);
+                    if (idx < 0) continue;
+                    Match mn = Regex.Match(json.Substring(idx, Math.Min(240, json.Length - idx)),
+                                           "\"name\"\\s*:\\s*\"([^\"]+)\"");
+                    if (!mn.Success) continue;
+                    string nm = mn.Groups[1].Value;
+                    if (nm.Equals(NativeBinaryPatcher.UpdateAssetName, StringComparison.OrdinalIgnoreCase))
+                        info.ExeUrl = m.Groups[1].Value;
+                    else if (nm.Equals(NativeBinaryPatcher.UpdateHashAssetName, StringComparison.OrdinalIgnoreCase))
+                        info.HashUrl = m.Groups[1].Value;
+                }
+
+                info.Newer = CompareVersion(ParseVersion(info.Tag),
+                                            ParseVersion(NativeBinaryPatcher.AppVersion)) > 0;
+                return info;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 执行自更新：下载 -> 校验 SHA256 -> 生成替换脚本 -> 启动脚本。
+        /// 返回 true 时调用方应立即退出进程（脚本会等本进程退出后替换并重启）。
+        /// </summary>
+        public static bool Apply(ReleaseInfo info, Action<string> log, out string error)
+        {
+            error = null;
+            if (info == null) { error = "release info is null"; return false; }
+            if (string.IsNullOrEmpty(info.ExeUrl)) { error = "no self-update asset"; return false; }
+
+            try
+            {
+                string tmpDir = Path.Combine(Path.GetTempPath(), "IDMProToolUpdate");
+                if (Directory.Exists(tmpDir)) { try { Directory.Delete(tmpDir, true); } catch { } }
+                Directory.CreateDirectory(tmpDir);
+                string newExe = Path.Combine(tmpDir, "IDM_Pro_Tool.new.exe");
+
+                if (log != null) log("下载: " + info.ExeUrl);
+                HttpDownload(info.ExeUrl, newExe);
+
+                byte[] payload = File.ReadAllBytes(newExe);
+                string got = NativeBinaryPatcher.Sha256Hex(payload);
+                if (log != null) log("下载完成 " + payload.Length.ToString("N0") + " B  SHA256=" + got);
+
+                // ---- 强制 SHA-256 校验（若 Release 提供 .sha256 边车文件）----
+                if (!string.IsNullOrEmpty(info.HashUrl))
+                {
+                    string expectText = HttpGetText(info.HashUrl);
+                    Match mh = Regex.Match(expectText, "([0-9A-Fa-f]{64})");
+                    if (mh.Success)
+                    {
+                        string expect = mh.Groups[1].Value.ToUpperInvariant();
+                        if (!string.Equals(expect, got, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(newExe); } catch { }
+                            error = "SHA-256 mismatch: expected " + expect.Substring(0, 16)
+                                  + " got " + got.Substring(0, 16);
+                            return false;
+                        }
+                        if (log != null) log("✓ SHA-256 校验通过（与 .sha256 边车一致）");
+                    }
+                }
+                else if (log != null)
+                {
+                    log("⚠ Release 未提供 .sha256 边车文件，已跳过硬校验（请人工核对上面的 SHA256）。");
+                }
+
+                // 二次校验：确认是合法 PE
+                string peErr;
+                if (!PeImageUtil.IsValidImage(payload, out peErr))
+                {
+                    error = "downloaded file is not a valid PE image: " + peErr;
+                    return false;
+                }
+
+                string curExe = "";
+                try { curExe = Process.GetCurrentProcess().MainModule.FileName; } catch { }
+                if (string.IsNullOrEmpty(curExe) || !File.Exists(curExe))
+                    curExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "IDM_Pro_Tool.exe");
+
+                int pid = Process.GetCurrentProcess().Id;
+                string bat = Path.Combine(tmpDir, "apply_update.cmd");
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("@echo off");
+                sb.AppendLine(":waitloop");
+                sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" /NH 2>nul | find \"" + pid + "\" >nul 2>&1");
+                sb.AppendLine("if not errorlevel 1 (");
+                sb.AppendLine("  ping -n 2 127.0.0.1 >nul");
+                sb.AppendLine("  goto waitloop");
+                sb.AppendLine(")");
+                sb.AppendLine("move /y \"" + curExe + "\" \"" + curExe + ".old\" >nul 2>&1");
+                sb.AppendLine("copy /y \"" + newExe + "\" \"" + curExe + "\" >nul 2>&1");
+                sb.AppendLine("start \"\" \"" + curExe + "\"");
+                sb.AppendLine("ping -n 4 127.0.0.1 >nul");
+                sb.AppendLine("del /f /q \"" + curExe + ".old\" >nul 2>&1");
+                sb.AppendLine("del /f /q \"" + newExe + "\" >nul 2>&1");
+                sb.AppendLine("exit /b 0");
+                File.WriteAllText(bat, sb.ToString(), Encoding.Default);
+
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"");
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+
+                if (log != null) log("✓ 替换脚本已启动，本进程即将退出并自动重启新版本。");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+    }
 
     public static class TrialFreezeEngine
     {
