@@ -120,7 +120,7 @@ namespace IDM_Toolkit_Wpf
         public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3) / build 20 (6.43.20.2)";
 
         // ===== 工具自身版本与自更新目标 =====
-        public const string AppVersion = "1.6.4";
+        public const string AppVersion = "1.7.0";
         public const string ProjectRepo = "angusdevgo/IDM_Pro_Tool";
         public const string UpdateAssetName = "IDM_Pro_Tool.exe";
         public const string UpdateHashAssetName = "IDM_Pro_Tool.exe.sha256";
