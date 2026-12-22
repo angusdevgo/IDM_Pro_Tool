@@ -220,8 +220,9 @@ namespace IDM_Toolkit_Wpf
             string b183 = args.Length > 6 ? args[6] : Path.Combine("..", "samples", "IDMan_643b18_original.exe");
             string b193 = args.Length > 7 ? args[7] : Path.Combine("..", "samples", "IDMan_643b19_original.exe");
             string b203 = args.Length > 8 ? args[8] : Path.Combine("..", "samples", "IDMan_643b20_original.exe");
+            string b213 = args.Length > 9 ? args[9] : Path.Combine("..", "samples", "IDMan_643b21_original.exe");
 
-            foreach (var p in new[] { b10, b112, b113, b123, b153, b163, b183, b193, b203 })
+            foreach (var p in new[] { b10, b112, b113, b123, b153, b163, b183, b193, b203, b213 })
                 if (!File.Exists(p)) { Console.WriteLine("找不到样本: " + p); Environment.ExitCode = 2; return; }
 
             string baseDir = Path.Combine(Path.GetTempPath(), "idm_aob_test_" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -236,6 +237,7 @@ namespace IDM_Toolkit_Wpf
             Console.WriteLine("b18.3 : " + b183);
             Console.WriteLine("b19.3 : " + b193);
             Console.WriteLine("b20.2 : " + b203);
+            Console.WriteLine("b21.9 : " + b213);
             Console.WriteLine();
 
             // 用例 0：校验和算法自校验
@@ -243,7 +245,7 @@ namespace IDM_Toolkit_Wpf
             foreach (var pair in new[] { new[] { "b10", b10 }, new[] { "b11.2", b112 }, new[] { "b11.3", b113 },
                                           new[] { "b12.3", b123 }, new[] { "b15.3", b153 }, new[] { "b16.3", b163 },
                                           new[] { "b18.3", b183 }, new[] { "b19.3", b193 },
-                                          new[] { "b20.2", b203 } })
+                                          new[] { "b20.2", b203 }, new[] { "b21.9", b213 } })
             {
                 byte[] d = File.ReadAllBytes(pair[1]);
                 MainWindow.PeInfo pi; string er;
@@ -274,6 +276,8 @@ namespace IDM_Toolkit_Wpf
                 "2C01E7D89E7E4B98A0AC19B1A4A2A61D37655C784DF36DE90DA99FAC2B75571E");
             RunVersion("IDM 6.43 build 20 (6.43.20.2)", b203, baseDir,
                 "3A809618D23408EA29D339F235783ADEFE606658E2B102773E1B4A637E56691F");
+            RunVersion("IDM 6.43 build 21 (6.43.21.9)", b213, baseDir,
+                "DC5590DCDA3105D7FF6A6C613837B252BCB8B97105AB95F1D639EFA547CA573B");
 
             // 备份/还原相关
             RunStaleBackupCase(b10, b113, baseDir);

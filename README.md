@@ -101,8 +101,8 @@ The **v3 architecture** transitions to an **Array of Bytes (AOB) Pattern Signatu
 4. If **any required site** fails to match, the engine aborts with zero disk modifications.
 5. Signatures are derived from **cross-version common invariant regions**, filtering out compiler-generated relocation pointers.
 
-> Current signatures are validated across **nine releases**: **6.43 build 10**, **build 11 (6.43.11.2)**, **build 11 (6.43.11.3)**, **build 12 (6.43.12.3)**, **build 15 (6.43.15.3)**, **build 16 (6.43.16.3)**, **build 18 (6.43.18.3)**, **build 19 (6.43.19.3)**, and **build 20 (6.43.20.2)**.  
-> The **15 required sites** match uniquely across all nine versions (including Site #16 which cuts off the background auto-update timer).  
+> Current signatures are validated across **ten releases**: **6.43 build 10**, **build 11 (6.43.11.2)**, **build 11 (6.43.11.3)**, **build 12 (6.43.12.3)**, **build 15 (6.43.15.3)**, **build 16 (6.43.16.3)**, **build 18 (6.43.18.3)**, **build 19 (6.43.19.3)**, **build 20 (6.43.20.2)**, and **build 21 (6.43.21.9)**.  
+> The **15 required sites** match uniquely across all ten versions (including Site #16 which cuts off the background auto-update timer).  
 > The **16th entry (Site #15)** is an optional version-adaptive patch targeting the build 11.3+ registration dialog behavior (see §0.2); it does not exist in build 10 / 11.2 and is skipped automatically.
 
 ### 0.1 Version-Aware Backup Mechanism (Preventing Stale Rollback Points)
@@ -148,6 +148,7 @@ Preflight gating requires that all required sites are satisfied: `requiredOk == 
 | **build 18 (18.3)** | **16 / 16** | `DED287E0…` — All Active |
 | **build 19 (19.3)** | **16 / 16** | `2C01E7D8…` — All Active |
 | **build 20 (20.2)** | **16 / 17** | `3A809618…` — All Active (Site 15 -> 17 variant) |
+| **build 21 (21.9)** | **16 / 17** | `DC5590DC…` — Site 11 rebased (29 -> 21 B), Site 15 active |
 
 ### 0.3 Build 15 (6.43.15.3) — Silent Auto-Update Invalidation
 
@@ -423,6 +424,53 @@ This turns "the patch reported success" into "the bytes on disk are provably the
 
 ---
 
+### 0.10 Build 21 (6.43.21.9) — The Signature *Start* Boundary
+
+**Observed**: another silent official update, this time to build 21 (7,244,144 bytes, +506,880 vs build 20). `idmvers` reset to `v6.43b21 Trial`.
+
+**Pre-check: 16 / 17 exact.** The single miss was the *optional* Site 17 — and that is the expected outcome, because build 21 went back to the short-jump encoding of Site 15 (which matched exactly at `0x90C1E`). Site 15 and Site 17 are mutually exclusive alternatives.
+
+But there was one real break: **required Site 11** (expiration termination logic) missed.
+
+**Root cause — the signature's first byte rode on a `lea [ebp+disp32]` tail**
+
+The 29-byte signature from v1.6.3 started three bytes *inside* a `lea eax,[ebp+disp32]` instruction:
+
+```
+b20 @0x91FE6  1B  02 00  8D 50 01  8D 64 24 00 ...
+b21 @0x94C86  1C  02 00  8D 50 01  8D 64 24 00 ...
+              ^^
+              lea eax,[ebp+disp32] 的位移最低字节
+```
+
+The stack frame grew by `0x100` in build 21, so `lea eax,[ebp+0x21B30]` became `lea eax,[ebp+0x21C30]` — exactly one byte changed: `1B` → `1C`.
+
+**Fix — move the left boundary onto an instruction boundary**
+
+```
+旧 (29 B, patchOffset 22):  1B02008D50018D64 ... 2BC283F802 0F85 [rel32] E8
+新 (21 B, patchOffset 19):      8D50018D6424008A ... 2BC283F802 0F85
+                                ^
+                                lea edx,[eax+1] —— 真正的指令边界
+```
+
+The new signature both starts on a real instruction boundary (`8D 50 01`) **and** ends before the version-dependent `rel32` (it stops at the `0F85` opcode). Verified across all **ten** releases: 1 unique hit in stock state, 0 hits in patched state.
+
+| Item | Value |
+| :--- | :--- |
+| Signature length | 29 → **21 B** |
+| `patchOffsetInSig` | 22 → **19** |
+| Patched file size | 7,233,536 bytes (= `pe.ImageEnd` `0x6E6000`) |
+| Patched SHA-256 | `DC5590DCDA3105D7FF6A6C613837B252BCB8B97105AB95F1D639EFA547CA573B` |
+| Patched PE checksum | `0x006F3F38` |
+| Differential audit | 32 changed bytes, **0 outside whitelist** + 10,608 B truncation |
+| Regression tests | **178 / 178 PASS** (was 163) |
+| Real machine | `idmvers = v6.43b21 Full`, one visible window, zero dialogs |
+
+> **Rule extension**: the earlier lesson (v1.6.3, §0.7) was about where a signature may *end*. Build 21 proves the same rule applies to where it *starts*: **both ends must land on instruction boundaries, never inside a displacement, an immediate, or a rel32.** A one-byte change in a stack-frame displacement is enough to invalidate a whole site.
+
+---
+
 ---
 
 ### 1. Dual-Layer Defense: Registry Strategy & Binary Branch Override
@@ -530,33 +578,35 @@ IDM_Pro_Tool/
 
 This toolkit is rigorously tested against official retail distribution binaries:
 
-| Verification Item | build 10 | build 11 (6.43.11.2) | build 11 (6.43.11.3) | build 12 (6.43.12.3) | build 15 (6.43.15.3) | build 16 (6.43.16.3) | build 18 (6.43.18.3) | build 19 (6.43.19.3) | build 20 (6.43.20.2) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | --- | --- |
-| **Product Version** | `IDMan.exe` v6.43.10.2 | v6.43.11.2 | v6.43.11.3 | v6.43.12.3 | v6.43.15.3 | v6.43.16.3 | v6.43.18.3 | v6.43.19.3 | v6.43.20.2 |
-| **Stock File Size** | 6,199,664 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,201,712 bytes | 6,490,480 bytes | 6,517,104 bytes | 6,734,704 bytes | 6,737,264 bytes |
-| **Stock SHA-256** | `03CC62E9…D16D607C` | `E8B0459D…9AB9DD4E69` | `D0993EC0…7CDB194C6A` | `7B8D9ABA…099F214E` | `279CEED9…8A7CE737` | `75AC33A7…C2145285` | `67D2D6AA…25C7E686` | `1FDD2B36…5B52543A` | `8C7DD064…FE7E8E099` |
-| **Stock PE Checksum** | `0x005ECD00` | `0x005EF1D7` | `0x005E9C44` | `0x005EF806` | `0x005F549C` | `0x00630D90` | `0x00643BFE` | `0x00678EE2` | `0x00673E32` |
-| **Patched File Size** | 6,189,056 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,191,104 bytes | 6,479,872 bytes | 6,506,496 bytes | 6,724,096 bytes | 6,726,656 bytes |
-| **Patched SHA-256 (v1.3.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `F4CF6939…20F920A5F4` | — | — | — | — | — | — |
-| **Patched Checksum (v1.3.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005F4B5D` | — | — | — | — | — | — |
-| **Patched SHA-256 (v1.4.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | — | — | — | — | — | — |
-| **Patched Checksum (v1.4.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | — | — | — | — | — | — |
-| **Patched SHA-256 (v1.5.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | `B9B6F951…07739B3E` | `5005D219…3F43466C` | — | — | — | — |
-| **Patched Checksum (v1.5.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | `0x005F6E1F` | `0x005EC77B` | — | — | — | — |
-| **Patched SHA-256 (v1.5.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | — | — | — | — |
-| **Patched Checksum (v1.5.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | — | — | — | — |
-| **Patched SHA-256 (v1.6.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | — | — | — |
-| **Patched Checksum (v1.6.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | — | — | — |
-| **Patched SHA-256 (v1.6.2)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | — | — |
-| **Patched SHA-256 (v1.6.3)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` | — |
-| **Patched SHA-256 (v1.6.4)** | `727E0AEE…D3B6E72` | `B332F955…9AF772AF` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` | `3A809618…E56691F` |
-| **Patched Checksum (v1.6.2)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | — | — |
-| **Patched Checksum (v1.6.3)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` | — |
-| **Patched Checksum (v1.6.4)** | `0x005F2F93` | `0x005EF6EA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` | `0x00679605` |
+| Verification Item | build 10 | build 11 (6.43.11.2) | build 11 (6.43.11.3) | build 12 (6.43.12.3) | build 15 (6.43.15.3) | build 16 (6.43.16.3) | build 18 (6.43.18.3) | build 19 (6.43.19.3) | build 20 (6.43.20.2) | build 21 (6.43.21.9) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | --- | --- | --- |
+| **Product Version** | `IDMan.exe` v6.43.10.2 | v6.43.11.2 | v6.43.11.3 | v6.43.12.3 | v6.43.15.3 | v6.43.16.3 | v6.43.18.3 | v6.43.19.3 | v6.43.20.2 | v6.43.21.9 |
+| **Stock File Size** | 6,199,664 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,200,176 bytes | 6,201,712 bytes | 6,490,480 bytes | 6,517,104 bytes | 6,734,704 bytes | 6,737,264 bytes | 7,244,144 bytes |
+| **Stock SHA-256** | `03CC62E9…D16D607C` | `E8B0459D…9AB9DD4E69` | `D0993EC0…7CDB194C6A` | `7B8D9ABA…099F214E` | `279CEED9…8A7CE737` | `75AC33A7…C2145285` | `67D2D6AA…25C7E686` | `1FDD2B36…5B52543A` | `8C7DD064…FE7E8E099` | `72611820…4C743EB9` |
+| **Stock PE Checksum** | `0x005ECD00` | `0x005EF1D7` | `0x005E9C44` | `0x005EF806` | `0x005F549C` | `0x00630D90` | `0x00643BFE` | `0x00678EE2` | `0x00673E32` | `0x006F81FA` |
+| **Patched File Size** | 6,189,056 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,189,568 bytes | 6,191,104 bytes | 6,479,872 bytes | 6,506,496 bytes | 6,724,096 bytes | 6,726,656 bytes | 7,233,536 bytes |
+| **Patched SHA-256 (v1.3.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `F4CF6939…20F920A5F4` | — | — | — | — | — | — | — |
+| **Patched Checksum (v1.3.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005F4B5D` | — | — | — | — | — | — | — |
+| **Patched SHA-256 (v1.4.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | — | — | — | — | — | — | — |
+| **Patched Checksum (v1.4.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | — | — | — | — | — | — | — |
+| **Patched SHA-256 (v1.5.0)** | `712BD0D9…36FCC79CC6` | `3470B5B8…DEA6CD601D8` | `641A6D97…B6CC404763E` | `B9B6F951…07739B3E` | `5005D219…3F43466C` | — | — | — | — | — |
+| **Patched Checksum (v1.5.0)** | `0x005EBDA3` | `0x005E84FA` | `0x005EC25E` | `0x005F6E1F` | `0x005EC77B` | — | — | — | — | — |
+| **Patched SHA-256 (v1.5.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | — | — | — | — | — |
+| **Patched Checksum (v1.5.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | — | — | — | — | — |
+| **Patched SHA-256 (v1.6.1)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | — | — | — | — |
+| **Patched Checksum (v1.6.1)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | — | — | — | — |
+| **Patched SHA-256 (v1.6.2)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | — | — | — |
+| **Patched SHA-256 (v1.6.3)** | `69F95587…61220F9A` | `0A22C48B…257D5AC8` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` | — | — |
+| **Patched SHA-256 (v1.6.4)** | `727E0AEE…D3B6E72` | `B332F955…9AF772AF` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` | `3A809618…E56691F` | — |
+| **Patched SHA-256 (v1.7.1)** | `727E0AEE…D3B6E72` | `B332F955…9AF772AF` | `02627D24…3AE2B0B5` | `51088CC0…ADBBB71A` | `5891512A…7780CF5D` | `8F77A3E8…A029B5EE` | `DED287E0…F03CE954` | `2C01E7D8…2B75571E` | `3A809618…E56691F` | `DC5590DC…47CA573B` |
+| **Patched Checksum (v1.6.2)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | — | — | — |
+| **Patched Checksum (v1.6.3)** | `0x005F33A3` | `0x005EFAFA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` | — | — |
+| **Patched Checksum (v1.6.4)** | `0x005F2F93` | `0x005EF6EA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` | `0x00679605` | — |
+| **Patched Checksum (v1.7.1)** | `0x005F2F93` | `0x005EF6EA` | `0x005F385E` | `0x005EE420` | `0x005F3D7B` | `0x0063A19B` | `0x006371AE` | `0x0066DF63` | `0x00679605` | `0x006F3F38` |
 
 > *Note on Historical Hashes*: Legacy crack releases (e.g. v20.7) populated the PE checksum field with `0x005F0BEA`. Exhaustive algorithmic analysis proves this value corresponds to no valid Microsoft checksum standard. This toolkit writes the **mathematically valid standard checksum**.
 
-> *Signature Invariance*: AOB patterns are anchored in multi-version invariant byte sequences, naturally immune to relocation noise. The 15 required sites match uniquely across all nine tested releases (including Site #16); Site #15 automatically activates on build 11.3+ via the `Optional` subsystem.
+> *Signature Invariance*: AOB patterns are anchored in multi-version invariant byte sequences, naturally immune to relocation noise. The 15 required sites match uniquely across all ten tested releases (including Site #16); Site #15 automatically activates on build 11.3+ via the `Optional` subsystem.
 
 ---
 

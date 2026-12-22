@@ -117,10 +117,10 @@ namespace IDM_Toolkit_Wpf
     public static class NativeBinaryPatcher
     {
                 // ===== 支持范围 =====
-        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3) / build 20 (6.43.20.2)";
+        public const string SupportedVersions = "IDM 6.43 build 10 / build 11 (6.43.11.2) / build 11 (6.43.11.3) / build 12 (6.43.12.3) / build 15 (6.43.15.3) / build 16 (6.43.16.3) / build 18 (6.43.18.3) / build 19 (6.43.19.3) / build 20 (6.43.20.2) / build 21 (6.43.21.9)";
 
         // ===== 工具自身版本与自更新目标 =====
-        public const string AppVersion = "1.7.0";
+        public const string AppVersion = "1.7.1";
         public const string ProjectRepo = "angusdevgo/IDM_Pro_Tool";
         public const string UpdateAssetName = "IDM_Pro_Tool.exe";
         public const string UpdateHashAssetName = "IDM_Pro_Tool.exe.sha256";
@@ -141,6 +141,7 @@ namespace IDM_Toolkit_Wpf
             {"build 18 (6.43.18.3)", "67D2D6AAC3E5D0660C4F0E3204F61D1A46EEEE3C29E5C49EDEB74E8F25C7E686", "DED287E0043EF3BFA41D456BAD9E498E2B5775A3486F80C27FF5FDCAF03CE954"},
             {"build 19 (6.43.19.3)", "1FDD2B36DB30F63CCC7907E91A21F7FAE3B3D48642DD972E8D4FF1C55B52543A", "2C01E7D89E7E4B98A0AC19B1A4A2A61D37655C784DF36DE90DA99FAC2B75571E"},
             {"build 20 (6.43.20.2)", "8C7DD0642C2B8D5F3E12E762B718842ED54D26AE1567AD60A02C1B4FE7E8E099", "3A809618D23408EA29D339F235783ADEFE606658E2B102773E1B4A637E56691F"},
+            {"build 21 (6.43.21.9)", "72611820AB223561F9341B3E5F281B8F8B1E0491DCBDDEEB8F640C8B4C743EB9", "DC5590DCDA3105D7FF6A6C613837B252BCB8B97105AB95F1D639EFA547CA573B"},
         };
 
         /// <summary>按官方原版 SHA-256 反查版本标签；未知返回 null</summary>
@@ -185,6 +186,16 @@ namespace IDM_Toolkit_Wpf
         // 原 62 B 签名被这两个版本相关字段截断。
         // 修复：把位点 11 的签名重建为跨八版本共同稳定区的最长窗口（29 B，
         // patchOffset 由 24 改为 22），刻意避开 call rel32 与 lea disp32。
+        //
+        // build 21 相对 build 20：.text +424,512 B（ImageEnd 0x66A400 -> 0x6E6000），
+        // 文件体积 6,737,264 -> 7,244,144 B。16 位点精确命中；仅位点 11 失配 ——
+        // 只差 1 字节：旧 29 B 签名起点 `1B` 骑在 lea eax,[ebp+disp32]
+        //（8D 85 30 1B 02 00）的位移尾巴上，b21 栈帧 +0x100 把 disp32
+        // 由 0x21B30 变 0x21C30 → 1B->1C。
+        // 修复：左边界右移到指令边界 `8D 50 01`（lea edx,[eax+1]），
+        // 右边界收在 0F85 操作码之前（不含 rel32）。签名 29 -> 21 B，
+        // patchOffsetInSig 22 -> 19。十版本双态唯一。
+        // 教训：签名起点也必须落在指令边界上 —— 不只是尾部。
         //
         // build 18 相对 build 16：.text +24,576 B / .rdata +1,536 B / .reloc +512 B，
         // .data 与 .rsrc 原始大小不变；全部节区 VA 后移 0x6000（.text 仍从 0x1000 起始），
@@ -269,9 +280,9 @@ namespace IDM_Toolkit_Wpf
 
             new AobPoint(
                 "过期强退逻辑 (0F85->90E9)",
-                "1B02008D50018D6424008A084084C975F92BC283F8020F85D2010000E8",
-                "1B02008D50018D6424008A084084C975F92BC283F80290E9D2010000E8",
-                22, "0F85", "90E9"),
+                "8D50018D6424008A084084C975F92BC283F8020F85",
+                "8D50018D6424008A084084C975F92BC283F80290E9",
+                19, "0F85", "90E9"),
 
             new AobPoint(
                 "联网验证标志位",
