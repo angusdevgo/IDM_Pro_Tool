@@ -206,6 +206,14 @@ namespace IDM_Toolkit_Wpf
             this.Height = 810;
             this.MinWidth = 1080;
             this.MinHeight = 730;
+            // A 150% display is 1280x800 DIPs; the fixed 810-DIP height would
+            // center a window taller than the work area, so the close button of
+            // the custom title bar lands off screen. Clamp to the work area.
+            Rect workArea = SystemParameters.WorkArea;
+            this.Width = Math.Min(this.Width, workArea.Width);
+            this.Height = Math.Min(this.Height, workArea.Height);
+            this.MinWidth = Math.Min(this.MinWidth, this.Width);
+            this.MinHeight = Math.Min(this.MinHeight, this.Height);
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             this.Background = AppleGlassTheme.CreateAmbientCanvasBrush();
             this.FontFamily = AppleGlassTheme.UiFont;
